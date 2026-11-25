@@ -1,0 +1,11 @@
+2026-11-25 23:18:44  INFO    App started (NSE LIVE). Log file: /app/logs/app.log
+2026-11-25 23:18:45  INFO    Scheduler started.
+2026-11-25 23:19:17  INFO    App stopped.
+2026-11-25 23:19:32  INFO    App started (NSE LIVE). Log file: /app/logs/app.log
+2026-11-25 23:19:32  INFO    Scheduler started.
+2026-11-25 23:21:28  INFO    App stopped.
+2026-11-25 23:24:38  INFO    App started (NSE LIVE). Log file: /app/logs/app.log
+2026-11-25 23:24:38  INFO    Scheduler started.
+2026-11-25 23:25:11  INFO    Run #1 started: CM 25-11-2026 (folder) - /
+2026-11-25 23:25:11  ERROR   Run #1 failed: NSEAPIError: NSE credentials are incomplete. Check the local .env file.
+2026-11-25 23:25:41  INFO    App stopped.

@@ -1,11 +1,14 @@
 services:
   nse-downloader:
     build: .
+    image: nse-downloader
+    container_name: nse
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file:
-      - .env
+      - path: .env
+        required: false
     volumes:
-      - ./data:/app/data
-      - ./storage:/app/storage
+      - ./docker-data:/app/data
+      - ./docker-logs:/app/logs
     restart: unless-stopped
