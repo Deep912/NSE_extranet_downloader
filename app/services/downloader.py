@@ -2,6 +2,7 @@
 import hashlib
 import logging
 import re
+import shutil
 import time
 
 from datetime import datetime, date
@@ -36,8 +37,11 @@ class DownloaderService:
         client_factory=None,
         history=None,
         should_stop=None,
+        final_root: Path | None = None,
     ):
         self.download_root = Path(download_root)
+        # Second copy without the date folder; None = no copy.
+        self.final_root = Path(final_root) if final_root else None
         self.catalogue_service = (
             catalogue_service or FolderCatalogueService()
         )
@@ -309,6 +313,92 @@ class DownloaderService:
             "file_size": destination_path.stat().st_size,
             "sha256": file_hash,
         }
+
+    def _final_path(self, segment: str, folder_path: str, filename: str) -> Path:
+        """<final_root>/<SEG>/<NSE folders>/<file> - no date folder."""
+        destination = self.final_root / segment
+        for part in folder_path.strip("/").split("/"):
+            if part:
+                destination = destination / self._safe_component(part)
+        return destination / self._safe_component(filename)
+
+    def _copy_one_to_final(
+        self, source: Path, segment: str, folder_path: str, filename: str,
+        overwrite: bool,
+    ) -> bool:
+        """Copy one saved file into the final folder. True if it was written."""
+        target = self._final_path(segment, folder_path, filename)
+
+        if target.is_file():
+            if not overwrite:
+                return False
+            if target.read_bytes() == source.read_bytes():
+                return False
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".part")
+        try:
+            shutil.copyfile(source, temporary)
+            temporary.replace(target)
+        except OSError:
+            temporary.unlink(missing_ok=True)
+            raise
+        return True
+
+    def _copy_run_to_final(self, run_id, segment: str, result: dict, recorded: dict):
+        """After a run, copy its good files to the final folder.
+
+        Files saved by this run overwrite what is in final. Files skipped
+        because an earlier run has them are copied only if final lacks them,
+        so an old file never replaces a newer one. Never raises: a failed
+        copy is logged and counted, the run itself is not changed.
+        """
+        result["final_copied"] = 0
+        result["final_failed"] = 0
+
+        if self.final_root is None:
+            return
+
+        for item in result["downloads"]:
+            if item.get("status") not in ("downloaded", "already_downloaded"):
+                continue
+
+            folder_path = item.get("folder_path") or ""
+            filename = item.get("file_name") or ""
+
+            if item.get("source") == "history":
+                record = recorded.get((folder_path, filename)) or {}
+                source = record.get("local_path")
+                overwrite = False
+            else:
+                source = item.get("file_path")
+                overwrite = True
+                # A changed file saved as name_<hash>.ext goes to final under
+                # its NSE name, replacing the older version there.
+                filename = item.get("nse_file_name") or filename
+
+            if not source or not Path(source).is_file():
+                continue
+
+            try:
+                if self._copy_one_to_final(
+                    Path(source), segment, folder_path, filename, overwrite,
+                ):
+                    result["final_copied"] += 1
+            except Exception as exc:
+                result["final_failed"] += 1
+                log.warning(
+                    "Run #%s: could not copy %s %s%s to final: %s",
+                    run_id, segment, folder_path, filename, exc,
+                )
+
+        if result["final_copied"] or result["final_failed"]:
+            log.log(
+                logging.WARNING if result["final_failed"] else logging.INFO,
+                "Run #%s: copied %s file(s) to %s%s",
+                run_id, result["final_copied"], self.final_root / segment,
+                f", {result['final_failed']} failed" if result["final_failed"] else "",
+            )
 
     def _process_paths(
         self,
@@ -634,6 +724,7 @@ class DownloaderService:
                                     sha256=saved["sha256"],
                                 )
 
+                                saved["nse_file_name"] = filename
                                 result["downloads"].append(saved)
 
                                 log.info(
@@ -734,6 +825,8 @@ class DownloaderService:
             result["status"] = "cancelled"
             result["stopped"] = True
 
+            self._copy_run_to_final(run_id, segment, result, recorded)
+
             self.history.finish_run(
                 run_id,
                 status="cancelled",
@@ -755,6 +848,8 @@ class DownloaderService:
 
         except Exception as exc:
             log.error("Run #%s failed: %s: %s", run_id, type(exc).__name__, exc)
+
+            self._copy_run_to_final(run_id, segment, result, recorded)
 
             # Do not leave the run marked as 'running'.
             self.history.finish_run(
@@ -778,6 +873,8 @@ class DownloaderService:
 
         else:
             result["status"] = "failed"
+
+        self._copy_run_to_final(run_id, segment, result, recorded)
 
         failed_folders = result["failed_folders"]
 
@@ -1095,6 +1192,9 @@ class DownloaderService:
                 raise
 
         downloaded = saved["status"] == "downloaded"
+
+        saved["nse_file_name"] = filename
+        self._copy_run_to_final(run_id, segment, {"downloads": [saved]}, {})
 
         self.history.finish_run(
             run_id,

@@ -28,7 +28,10 @@ from app.services.scheduler import (
 
 BASE_DIR = Path(__file__).resolve().parent
 
-downloader = DownloaderService(should_stop=activity.stop_requested)
+downloader = DownloaderService(
+    should_stop=activity.stop_requested,
+    final_root=settings.final_dir,
+)
 catalogue_service = FolderCatalogueService()
 schedule_store = ScheduleStore()
 folder_lists = FolderListStore()
